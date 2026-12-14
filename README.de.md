@@ -1,3 +1,5 @@
+🇬🇧 [English version](README.md)
+
 # ESP32 Schuppen-Klima mit Bluetooth-Proxy für Dieselheizungen mit Bluetooth
 
 > **Viele Dieselheizungen (z. B. VEVOR) haben nur Bluetooth. Dieser ESP32 bringt sie per WLAN in Home Assistant**, und misst nebenbei Temperatur und Luftfeuchte im Schuppen.
