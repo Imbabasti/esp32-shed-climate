@@ -1,0 +1,468 @@
+# ---------------------------------------------------------------------------
+# ESP32 Shed Climate Monitor + Bluetooth Proxy for a Chinese diesel heater
+#
+#  - SHT31 temperature / humidity sensor (I2C)
+#  - Calculated dew point, absolute humidity, condensation and mold risk
+#  - Two-step temperature offset (compensates ESP32 self-heating)
+#  - Frost warning with hysteresis, daily min / max
+#  - Sensor heater pulse against condensation on the sensor (only when needed)
+#  - Bluetooth proxy so Home Assistant can reach the heater from far away
+#  - Status LED with blink codes (no WiFi / heater not reachable)
+#
+#  See README.md for wiring, installation and calibration.
+# ---------------------------------------------------------------------------
+
+substitutions:
+  name: shed-climate
+  friendly_name: Shed Climate
+
+  # --- Heater -------------------------------------------------------------
+  # Bluetooth MAC of your diesel heater (for the signal strength sensor)
+  heater_mac: "AA:BB:CC:DD:EE:FF"
+  # Entity of the heater in Home Assistant. It is used for the "heater
+  # unreachable" blink code of the status LED. Use any entity that becomes
+  # "unavailable" when the heater is not connected, e.g. its climate entity.
+  heater_entity: climate.diesel_heater
+
+  # --- Pins ---------------------------------------------------------------
+  sda_pin: GPIO21
+  scl_pin: GPIO22
+  led_pin: GPIO2
+  sht_address: "0x44"
+
+  # --- Behaviour ----------------------------------------------------------
+  frost_on_below: "2.0"      # frost risk switches ON below this (°C)
+  frost_off_above: "3.0"     # ... and OFF again above this (°C)
+  pulse_above_rh: "95.0"     # sensor heater pulse starts above this humidity (%)
+  condensation_spread: "2.0" # condensation risk when (temp - dew point) is below this (°C)
+
+packages:
+  esphome.bluetooth-proxy: "github://esphome/bluetooth-proxies/esp32-generic/esp32-generic.yaml@main"
+
+esphome:
+  name: ${name}
+  name_add_mac_suffix: false
+  friendly_name: ${friendly_name}
+
+# Lower clock = less waste heat = less self-heating of the sensor
+esp32:
+  cpu_frequency: 160MHZ
+
+# Passive, sparse scan: 30 ms window every 320 ms. Set explicitly so that
+# no defaults from the proxy package apply.
+esp32_ble_tracker:
+  scan_parameters:
+    active: false
+    interval: 320ms
+    window: 30ms
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # "none" avoids dropouts with weak signal (-75 to -80 dBm). With a strong
+  # signal you can try "light" to reduce waste heat.
+  power_save_mode: none
+  reboot_timeout: 15min
+
+# Diagnostics: reset reason and free heap
+debug:
+  update_interval: 5min
+
+# Time from Home Assistant (used for the daily min / max reset at midnight)
+time:
+  - platform: homeassistant
+    id: ha_time
+    on_time:
+      - seconds: 0
+        minutes: 0
+        hours: 0
+        then:
+          - lambda: |-
+              float t = id(shed_temp).state;
+              id(day_min) = t;
+              id(day_max) = t;
+          - component.update: temp_day_min
+          - component.update: temp_day_max
+
+globals:
+  # true while a sensor heater pulse (and the cool-down afterwards) runs
+  - id: measurement_lock
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: last_heater_pulse
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # Active temperature offset (survives reboots)
+  - id: offset_active
+    type: float
+    restore_value: true
+    initial_value: "0.0"
+  # Daily min / max of the corrected temperature
+  - id: day_min
+    type: float
+    restore_value: true
+    initial_value: "NAN"
+  - id: day_max
+    type: float
+    restore_value: true
+    initial_value: "NAN"
+
+i2c:
+  sda: ${sda_pin}
+  scl: ${scl_pin}
+  scan: false
+
+# Raw access to the SHT31 to switch its built-in heater on and off
+i2c_device:
+  - id: sht31_dev
+    address: ${sht_address}
+
+# ---------------------------------------------------------------------------
+# Sensor heater pulse against condensation on the SENSOR
+#  - The SHT31 heater is normally OFF (permanent heating falsifies readings)
+#  - Only when the humidity is >= pulse_above_rh: heat for 30 s
+#  - During the pulse and 5 minutes afterwards no values are published
+#  - At most one pulse per hour
+# ---------------------------------------------------------------------------
+script:
+  - id: sensor_heater_pulse
+    mode: single
+    then:
+      - lambda: |-
+          id(measurement_lock) = true;
+          id(last_heater_pulse) = millis();
+          uint8_t cmd[2] = {0x30, 0x6D};  // heater on
+          id(sht31_dev).write(cmd, 2);
+      - delay: 30s
+      - lambda: |-
+          uint8_t cmd[2] = {0x30, 0x66};  // heater off
+          id(sht31_dev).write(cmd, 2);
+      - delay: 5min   # let the sensor cool down
+      - lambda: 'id(measurement_lock) = false;'
+
+output:
+  - platform: gpio
+    pin: ${led_pin}
+    id: status_led_out
+
+text_sensor:
+  # The heater counts as disconnected when HA reports this entity as unavailable
+  - platform: homeassistant
+    id: heater_status
+    entity_id: ${heater_entity}
+    internal: true
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+    ssid:
+      name: "WiFi SSID"
+  - platform: version
+    name: "ESPHome Version"
+  - platform: debug
+    reset_reason:
+      name: "Reset Reason"
+  # Plain-language mold / condensation rating (uses the corrected humidity)
+  - platform: template
+    name: "Mold Risk"
+    icon: "mdi:mushroom-outline"
+    update_interval: 60s
+    lambda: |-
+      float rh = id(shed_rh).state;
+      float spread = id(shed_spread).state;
+      if (isnan(rh) || isnan(spread)) return {"Unknown"};
+      if (spread < ${condensation_spread} || rh >= 80.0) return {"Critical (condensation / mold risk)"};
+      if (spread < 3.5 || rh >= 70.0) return {"Elevated humidity"};
+      return {"Optimal"};
+
+# Status LED blink codes:
+#  - no WiFi:                          fast blinking (200 ms on / 200 ms off)
+#  - no Home Assistant / heater gone:  double blink every 3 s
+#  - everything ok:                    off
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          uint32_t now = millis();
+          bool on = false;
+          std::string mode = id(led_mode).current_option();
+          if (mode == "Off") {
+            on = false;
+          } else if (mode == "Always on") {
+            on = true;
+          } else if (mode == "Test: no WiFi") {
+            on = (now % 400) < 200;
+          } else if (mode == "Test: heater disconnected") {
+            uint32_t p = now % 3000;
+            on = (p < 100) || (p >= 300 && p < 400);
+          } else if (!wifi::global_wifi_component->is_connected()) {
+            on = (now % 400) < 200;
+          } else {
+            bool api_ok = api::global_api_server->is_connected();
+            std::string st = id(heater_status).has_state() ? id(heater_status).state : std::string("unavailable");
+            bool heater_ok = api_ok && st != "unavailable" && st != "unknown" && !st.empty();
+            if (!heater_ok) {
+              uint32_t p = now % 3000;
+              on = (p < 100) || (p >= 300 && p < 400);
+            }
+          }
+          if (on) id(status_led_out).turn_on(); else id(status_led_out).turn_off();
+
+  # Check every minute whether a sensor heater pulse is needed
+  - interval: 60s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              float rh = id(shed_rh).state;
+              bool long_ago = id(last_heater_pulse) == 0 ||
+                              (millis() - id(last_heater_pulse)) > 3600000UL;
+              return !isnan(rh) && rh >= ${pulse_above_rh} && long_ago && !id(measurement_lock);
+          then:
+            - script.execute: sensor_heater_pulse
+
+select:
+  - platform: template
+    id: led_mode
+    name: "Status LED Mode"
+    icon: mdi:led-on
+    optimistic: true
+    restore_value: false
+    initial_option: "Automatic"
+    options:
+      - "Automatic"
+      - "Test: no WiFi"
+      - "Test: heater disconnected"
+      - "Always on"
+      - "Off"
+
+# Temperature offset in two steps (protects against accidental changes):
+#  1. The number "Offset New" only prepares a value
+#  2. The button "Apply Offset" activates it
+number:
+  - platform: template
+    name: "Offset New"
+    id: offset_new
+    optimistic: true
+    min_value: -15.0
+    max_value: 15.0
+    step: 0.1
+    initial_value: 0.0
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-plus"
+    restore_value: true
+
+sensor:
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 5min
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 5min
+  - platform: internal_temperature
+    name: "Chip Temperature"
+    update_interval: 5min
+  - platform: debug
+    free:
+      name: "Free Heap"
+  # Only has a value while the heater is advertising (usually not while connected)
+  - platform: ble_rssi
+    mac_address: ${heater_mac}
+    name: "Heater Bluetooth Signal"
+
+  - platform: sht3xd
+    id: sht31_sensor
+    address: ${sht_address}
+    heater_enabled: false # permanent heating falsifies the measurement; pulse only when needed
+    update_interval: 60s
+    temperature:
+      name: "Temperature"
+      id: shed_temp
+      on_raw_value:
+        then:
+          - if:
+              condition:
+                lambda: 'return !id(measurement_lock);'
+              then:
+                - sensor.template.publish:
+                    id: shed_temp_raw
+                    state: !lambda 'return x;'
+                # Update daily min / max with every reading (60 s)
+                - lambda: |-
+                    float t = x + id(offset_active);
+                    if (isnan(id(day_min)) || t < id(day_min)) id(day_min) = t;
+                    if (isnan(id(day_max)) || t > id(day_max)) id(day_max) = t;
+      filters:
+        - lambda: |-
+            if (id(measurement_lock)) return {};
+            return x + id(offset_active);
+        - or:
+            - throttle: 15min
+            - delta: 0.2
+    # Raw humidity measured at the (possibly warmer) sensor - internal only
+    humidity:
+      id: shed_rh_raw
+      internal: true
+      filters:
+        - lambda: |-
+            if (id(measurement_lock)) return {};
+            return x;
+
+  # Lowest / highest value since midnight
+  - platform: template
+    name: "Temperature Daily Min"
+    id: temp_day_min
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    icon: "mdi:thermometer-chevron-down"
+    accuracy_decimals: 1
+    update_interval: 5min
+    lambda: 'return id(day_min);'
+  - platform: template
+    name: "Temperature Daily Max"
+    id: temp_day_max
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    icon: "mdi:thermometer-chevron-up"
+    accuracy_decimals: 1
+    update_interval: 5min
+    lambda: 'return id(day_max);'
+
+  # Shows the offset that is currently in effect
+  - platform: template
+    name: "Offset Active"
+    id: offset_active_display
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-check"
+    accuracy_decimals: 1
+    entity_category: diagnostic
+    update_interval: 5min
+    lambda: 'return id(offset_active);'
+
+  # Internal helper: uncorrected sensor temperature
+  - platform: template
+    id: shed_temp_raw
+    internal: true
+
+  # Absolute humidity from raw temperature + raw humidity (independent of self-heating)
+  - platform: absolute_humidity
+    name: "Absolute Humidity"
+    id: shed_ah
+    temperature: shed_temp_raw
+    humidity: shed_rh_raw
+    filters:
+      - or:
+          - throttle: 15min
+          - delta: 0.2
+
+  # Dew point from raw temperature + raw humidity (independent of self-heating)
+  - platform: template
+    name: "Dew Point"
+    id: shed_dewpoint
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 60s
+    filters:
+      - or:
+          - throttle: 15min
+          - delta: 0.2
+    lambda: |-
+      if (id(measurement_lock)) return {};
+      float t = id(shed_temp_raw).state;
+      float rh = id(shed_rh_raw).state;
+      if (isnan(t) || isnan(rh) || rh <= 0) return NAN;
+      float g = (17.62f * t) / (243.12f + t) + logf(rh / 100.0f);
+      return (243.12f * g) / (17.62f - g);
+
+  # Corrected relative humidity of the shed air:
+  # recalculated from dew point and corrected temperature (Magnus formula)
+  - platform: template
+    name: "Humidity"
+    id: shed_rh
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 60s
+    filters:
+      - or:
+          - throttle: 15min
+          - delta: 1.0
+    lambda: |-
+      if (id(measurement_lock)) return {};
+      float t = id(shed_temp_raw).state + id(offset_active);
+      float tp = id(shed_dewpoint).state;
+      if (isnan(t) || isnan(tp)) return NAN;
+      float rh = 100.0f * expf((17.62f * tp) / (243.12f + tp) - (17.62f * t) / (243.12f + t));
+      if (rh > 100.0f) rh = 100.0f;
+      return rh;
+
+  # Distance between corrected shed temperature and dew point
+  - platform: template
+    name: "Dew Point Spread"
+    id: shed_spread
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-water"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 60s
+    filters:
+      - or:
+          - throttle: 15min
+          - delta: 0.2
+    lambda: |-
+      if (id(measurement_lock)) return {};
+      float t = id(shed_temp_raw).state + id(offset_active);
+      float tp = id(shed_dewpoint).state;
+      if (isnan(t) || isnan(tp)) return NAN;
+      return t - tp;
+
+binary_sensor:
+  - platform: status
+    name: "Status"
+  # Frost risk: ON below frost_on_below, OFF again above frost_off_above
+  - platform: template
+    name: "Frost Risk"
+    id: frost_risk
+    device_class: cold
+    icon: "mdi:snowflake-alert"
+    lambda: |-
+      float t = id(shed_temp).state;
+      if (isnan(t)) return {};
+      if (t < ${frost_on_below}) return true;
+      if (t >= ${frost_off_above}) return false;
+      return id(frost_risk).state;
+  - platform: template
+    name: "Condensation Risk"
+    device_class: moisture
+    lambda: |-
+      if (isnan(id(shed_spread).state)) return false;
+      return id(shed_spread).state < ${condensation_spread};
+  # Shows in HA when the sensor heater pulse (including cool-down) is running
+  - platform: template
+    name: "Sensor Heater Pulse Active"
+    icon: "mdi:radiator"
+    entity_category: diagnostic
+    lambda: 'return id(measurement_lock);'
+
+button:
+  # Activates the value of "Offset New"
+  - platform: template
+    name: "Apply Offset"
+    icon: "mdi:check-bold"
+    on_press:
+      - lambda: |-
+          id(offset_active) = id(offset_new).state;
+      - component.update: offset_active_display
+      - component.update: sht31_sensor
+  - platform: restart
+    name: "Restart"
