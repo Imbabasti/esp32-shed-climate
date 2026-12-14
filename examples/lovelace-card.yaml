@@ -1,0 +1,56 @@
+# Example dashboard card (entity IDs assume the default device name "Shed Climate")
+type: vertical-stack
+cards:
+  - type: glance
+    title: Shed Climate
+    columns: 4
+    entities:
+      - entity: sensor.shed_climate_temperature
+        name: Temp
+      - entity: sensor.shed_climate_humidity
+        name: Humidity
+      - entity: sensor.shed_climate_dew_point
+        name: Dew point
+      - entity: sensor.shed_climate_absolute_humidity
+        name: Abs. hum.
+  - type: glance
+    columns: 3
+    entities:
+      - entity: binary_sensor.shed_climate_frost_risk
+        name: Frost
+      - entity: sensor.shed_climate_temperature_daily_min
+        name: Min today
+      - entity: sensor.shed_climate_temperature_daily_max
+        name: Max today
+  - type: glance
+    columns: 2
+    entities:
+      - entity: sensor.shed_climate_mold_risk
+        name: Mold risk
+      - entity: sensor.shed_climate_dew_point_spread
+        name: Spread to dew point
+  # Offset, tucked away (the button asks for confirmation)
+  - type: horizontal-stack
+    cards:
+      - type: tile
+        entity: sensor.shed_climate_offset_active
+        name: Offset active
+      - type: tile
+        entity: number.shed_climate_offset_new
+        name: Offset new
+      - type: tile
+        entity: button.shed_climate_apply_offset
+        name: Apply
+        hide_state: true
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.shed_climate_apply_offset
+          confirmation:
+            text: Apply the new temperature offset?
+  - type: history-graph
+    hours_to_show: 24
+    entities:
+      - entity: sensor.shed_climate_temperature
+      - entity: sensor.shed_climate_dew_point
