@@ -1,3 +1,5 @@
+🇩🇪 [Deutsche Version](README.de.md)
+
 # ESP32 Shed Climate Monitor + Bluetooth Proxy for Bluetooth Diesel Heaters
 
 > **Many diesel heaters (e.g. VEVOR) only have Bluetooth. This ESP32 puts them on your WiFi / Home Assistant** – and measures shed temperature and humidity on the side.
