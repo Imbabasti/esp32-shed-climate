@@ -1,5 +1,7 @@
 # Wiring
 
+![Wiring diagram: ESP32 to SHT31](wiring.svg)
+
 Default pins (change them in the `substitutions:` block):
 
 | SHT31 breakout | ESP32 |
