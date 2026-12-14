@@ -44,7 +44,7 @@ Verkabelung: [docs/wiring.md](docs/wiring.md)
 2. `esp32-shed-climate.yaml` und `secrets.example.yaml` in den ESPHome-Ordner kopieren, die zweite in `secrets.yaml` umbenennen und ausfüllen. Den API-Schlüssel erzeugst du mit `openssl rand -base64 32`.
 3. Im Block `substitutions:` am Anfang der YAML anpassen: `heater_mac` (Bluetooth-MAC der Heizung), `heater_entity` (eine Entität der Heizung in Home Assistant, für den LED-Code „Heizung nicht erreichbar“), Pins und Schwellwerte.
 4. Das erste Mal per USB flashen, danach per WLAN (OTA).
-5. In Home Assistant das ESPHome-Gerät hinzufügen und die Integration deiner Heizung einrichten, zum Beispiel die [Diesel Heater Integration](https://github.com/Spettacolo83/homeassistant-diesel-heater) (früher „Vevor Heater“, Installation über HACS als benutzerdefiniertes Repository). Sie nutzt den Proxy automatisch.
+5. In Home Assistant das ESPHome-Gerät hinzufügen und die Integration deiner Heizung einrichten, zum Beispiel die [Diesel Heater Integration](https://github.com/Spettacolo83/homeassistant-diesel-heater) (früher „Vevor Heater“, Installation über den Marketplace (früher HACS) als benutzerdefiniertes Repository). Sie nutzt den Proxy automatisch.
 6. Den Sensor **abseits vom ESP32** montieren und den Offset abgleichen ([docs/calibration.md](docs/calibration.md)).
 
 ## Wie es funktioniert
@@ -66,4 +66,4 @@ Verkabelung: [docs/wiring.md](docs/wiring.md)
 
 ## Heizungs-Integration
 
-Getestet mit einer VEVOR-Dieselheizung (Protokoll "ABBA / HeaterCC") und der HACS-Integration [homeassistant-diesel-heater](https://github.com/Spettacolo83/homeassistant-diesel-heater). Sie unterstützt Vevor, HeaterCC, Sunster u. a. und nutzt ESPHome-Bluetooth-Proxys. Keine Verbindung zum Projekt.
+Getestet mit einer VEVOR-Dieselheizung (Protokoll "ABBA / HeaterCC") und der Marketplace-Integration (früher HACS) [homeassistant-diesel-heater](https://github.com/Spettacolo83/homeassistant-diesel-heater). Sie unterstützt Vevor, HeaterCC, Sunster u. a. und nutzt ESPHome-Bluetooth-Proxys. Keine Verbindung zum Projekt.
