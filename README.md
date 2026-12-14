@@ -45,7 +45,7 @@ Wiring: see [docs/wiring.md](docs/wiring.md).
    - `heater_entity` – an entity of the heater in Home Assistant (used for the "heater unreachable" LED code)
    - pins, SHT31 address and thresholds if needed
 4. Flash the first time over USB, afterwards over the air.
-5. In Home Assistant, add the ESPHome device. Then add your heater integration; it will use the proxy automatically.
+5. In Home Assistant, add the ESPHome device. Then add your heater integration, for example the [Diesel Heater integration](https://github.com/Spettacolo83/homeassistant-diesel-heater) (formerly "Vevor Heater", installed via HACS as a custom repository); it will use the proxy automatically.
 6. Mount the sensor **away from the ESP32** (see below) and calibrate the offset ([docs/calibration.md](docs/calibration.md)).
 
 ## Heater integration
