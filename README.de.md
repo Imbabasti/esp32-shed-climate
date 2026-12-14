@@ -38,6 +38,8 @@ Die Entitäten heißen im Projekt englisch (z. B. `Temperature`, `Frost Risk`). 
 
 Verkabelung: [docs/wiring.md](docs/wiring.md)
 
+Gehäuse: Ich verwende das 3D-druckbare [ESP32 Wroom Case with Sensor SHT31](https://www.printables.com/model/646229-esp32-wroom-case-with-sensor-sht31) von Yetti auf Printables. Es gehört nicht zu diesem Projekt; bitte die Lizenz dort prüfen.
+
 ## Schnellstart
 
 1. ESPHome installieren (Home-Assistant-Add-on oder `pip install esphome`).
