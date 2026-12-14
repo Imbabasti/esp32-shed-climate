@@ -36,6 +36,8 @@ It was built for a shed with a weak WiFi signal (-75 to -80 dBm) and is tuned fo
 
 Wiring: see [docs/wiring.md](docs/wiring.md).
 
+Case: I use the 3D-printable [ESP32 Wroom Case with Sensor SHT31](https://www.printables.com/model/646229-esp32-wroom-case-with-sensor-sht31) by Yetti on Printables. It is not part of this project; please check its license there.
+
 ## Quick start
 
 1. Install ESPHome (Home Assistant add-on or `pip install esphome`).
